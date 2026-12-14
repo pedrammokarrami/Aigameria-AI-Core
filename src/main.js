@@ -5,6 +5,7 @@ import { MediaFrame } from './ai/media-frame.js';
 import { AIAnimationState, AIState } from './ai/animation-state.js';
 import { PerformanceManager } from './ai/performance.js';
 import { ChatClient } from './chat/aigameria-adapter.js';
+import { connectBackend } from './chat/aigameria-backend.js';
 import { MediaHud } from './ui/media-hud.js';
 import { LogoCycle } from './ai/logo-cycle.js';
 
@@ -24,6 +25,9 @@ const lightboxInner = document.getElementById('lightboxInner');
 const lightboxClose = document.getElementById('lightboxClose');
 
 const state = new AIAnimationState();
+// The chat talks to the Aigameria backend's bot (POST /api/v1/ask) unless the
+// host page has set an API of its own.
+connectBackend();
 const chat = new ChatClient();
 
 let scene = null;
@@ -33,6 +37,7 @@ let hud = null;
 let logoCycle = null;
 
 let mic = null;
+let recognition = null;
 let recorder = null;
 let recording = null;
 let hudFrame = 0;
@@ -157,6 +162,10 @@ function settleIdle() {
 function sendMessage() {
   const text = textEl.value.trim();
   if (!text && !attachments.length) return;
+  // The words that were heard are sent, not written into the box again.
+  if (recognition) stopListening();
+  // The next voice note is heard in the language this one was written in.
+  rememberSpeechLanguage();
 
   // An image or a film is shown by the core itself, so it becomes the media.
   const media = attachments.find((a) => a.kind === 'image' || a.kind === 'video');
@@ -179,6 +188,9 @@ textEl.addEventListener('keydown', (event) => {
 textEl.addEventListener('input', () => {
   textEl.style.height = 'auto';
   textEl.style.height = `${Math.min(140, textEl.scrollHeight)}px`;
+  // A message that is written in another language is heard in that one too.
+  if (recognition) return;
+  if (textEl.value.trim().length >= 2) rememberSpeechLanguage();
 });
 
 // ----------------------------------------------------------------- attachments
@@ -247,7 +259,144 @@ function renderAttachments() {
 
 // ------------------------------------------------------------------ microphone
 
+// The browser's own speech recognition writes what is said into the message
+// box, so a question is asked in words. A browser without it records a voice
+// note instead, which is attached to the message as it is recorded.
+const SpeechClass = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+
+// The button says what it does in this browser: it writes the words that are
+// said, or it records a voice note where the words cannot be heard.
+if (SpeechClass) {
+  micBtn.title = 'Speak your message';
+  const micLabel = micBtn.querySelector('.sr-only');
+  if (micLabel) micLabel.textContent = 'Speak your message';
+}
+
+// The words are heard in the language the page is used in: the one a host page
+// names with window.AIGAMERIA_SPEECH_LANG, the one the last message was written
+// in, or Persian, which is the language the coach answers in. The phone's own
+// language is no help here: a phone that is set to English is used in Persian.
+const SPEECH_KEY = 'aigameria.speech.lang';
+
+// The language a piece of text is written in, as a recogniser names it.
+function languageOf(text) {
+  const said = String(text || '');
+  if (/[\u0600-\u06FF]/.test(said)) {
+    return /[\u067E\u0686\u0698\u06AF\u06CC\u06A9]/.test(said) ? 'fa-IR' : 'ar-SA';
+  }
+  if (/[\u0400-\u04FF]/.test(said)) return 'ru-RU';
+  if (/[\u4E00-\u9FFF]/.test(said)) return 'zh-CN';
+  if (/[\u3040-\u30FF]/.test(said)) return 'ja-JP';
+  if (/[\uAC00-\uD7AF]/.test(said)) return 'ko-KR';
+  if (/[\u0590-\u05FF]/.test(said)) return 'he-IL';
+  if (/[\u0900-\u097F]/.test(said)) return 'hi-IN';
+  if (/[\u0370-\u03FF]/.test(said)) return 'el-GR';
+  return 'en-US';
+}
+
+function storedSpeechLanguage() {
+  try {
+    return localStorage.getItem(SPEECH_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function rememberSpeechLanguage() {
+  const said = textEl.value.trim();
+  if (!said) return;
+  try {
+    localStorage.setItem(SPEECH_KEY, languageOf(said));
+  } catch {
+    /* the page still works with a language of its own */
+  }
+}
+
+function speechLanguage() {
+  return String(window.AIGAMERIA_SPEECH_LANG || storedSpeechLanguage() || 'fa-IR');
+}
+
+function startListening() {
+  if (!SpeechClass) return false;
+  let instance;
+  try {
+    instance = new SpeechClass();
+  } catch {
+    return false;
+  }
+
+  const before = textEl.value.trim();
+  let heard = '';
+
+  instance.lang = speechLanguage();
+  instance.continuous = true;
+  instance.interimResults = true;
+  instance.onresult = (event) => {
+    let interim = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      const result = event.results[i];
+      const said = result[0]?.transcript ?? '';
+      if (result.isFinal) heard += said;
+      else interim += said;
+    }
+    // The words are written while they are said: a half-sentence shows until
+    // the whole one replaces it, and what was already typed stays in front.
+    const said = `${heard}${interim}`.trim();
+    textEl.value = [before, said].filter(Boolean).join(' ');
+    textEl.style.height = 'auto';
+    textEl.style.height = `${Math.min(140, textEl.scrollHeight)}px`;
+  };
+  instance.onerror = (event) => {
+    if (event.error === 'aborted' || event.error === 'no-speech') return;
+    notify(
+      event.error === 'not-allowed' || event.error === 'service-not-allowed'
+        ? 'Microphone access was not granted.'
+        : 'The words could not be heard on this device.'
+    );
+    stopListening();
+  };
+  instance.onend = () => stopListening();
+
+  try {
+    instance.start();
+  } catch {
+    return false;
+  }
+
+  recognition = instance;
+  // The core listens with a level of its own: the browser keeps the
+  // microphone, so nothing is sampled from the room.
+  mic = { speech: true };
+  micBtn.classList.add('is-on');
+  micBtn.setAttribute('aria-pressed', 'true');
+  state.set(AIState.LISTENING);
+  return true;
+}
+
+function stopListening() {
+  const instance = recognition;
+  recognition = null;
+  if (instance) {
+    try {
+      instance.stop();
+    } catch {
+      /* it has stopped already */
+    }
+  }
+  mic = null;
+  micBtn.classList.remove('is-on');
+  micBtn.setAttribute('aria-pressed', 'false');
+  settleIdle();
+  // What was said stays in the message box, to be sent or put right.
+  if (textEl.value.trim()) textEl.focus({ preventScroll: true });
+}
+
 async function toggleMic() {
+  if (recognition) {
+    stopListening();
+    return;
+  }
+  if (startListening()) return;
   if (recording) {
     stopRecording(true);
     return;
@@ -310,6 +459,9 @@ function stopRecording(send) {
 
 function readMic() {
   if (!mic) return 0;
+  // The browser keeps the microphone while the words are recognised, so the
+  // core answers to the voice with a level of its own instead of the room's.
+  if (mic.speech) return 0.34 + 0.12 * Math.sin(performance.now() / 170);
   mic.analyser.getByteTimeDomainData(mic.data);
   let sum = 0;
   for (let i = 0; i < mic.data.length; i++) {
