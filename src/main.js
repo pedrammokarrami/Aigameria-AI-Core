@@ -259,14 +259,16 @@ function renderAttachments() {
 
 // ------------------------------------------------------------------ microphone
 
-// The browser's own speech recognition writes what is said into the message
-// box, so a question is asked in words. A browser without it records a voice
-// note instead, which is attached to the message as it is recorded.
+// The site's own voice service writes what is said: the recording is sent to it,
+// and the words the AI Studio model hears come back into the message box. Where
+// a page names no service, the browser's own speech recognition writes the words
+// as they are said instead, and a browser without that records a voice note.
+const VOICE_URL = String(window.AIGAMERIA_VOICE_URL || '').replace(/\/$/, '');
 const SpeechClass = window.SpeechRecognition || window.webkitSpeechRecognition || null;
 
-// The button says what it does in this browser: it writes the words that are
-// said, or it records a voice note where the words cannot be heard.
-if (SpeechClass) {
+// The button says what it does here: it writes the words that are said, or it
+// records a voice note where the words cannot be heard.
+if (VOICE_URL || SpeechClass) {
   micBtn.title = 'Speak your message';
   const micLabel = micBtn.querySelector('.sr-only');
   if (micLabel) micLabel.textContent = 'Speak your message';
@@ -392,15 +394,17 @@ function stopListening() {
 }
 
 async function toggleMic() {
+  if (recording) {
+    stopRecording();
+    return;
+  }
   if (recognition) {
     stopListening();
     return;
   }
-  if (startListening()) return;
-  if (recording) {
-    stopRecording(true);
-    return;
-  }
+  // The recording is what the service hears; without a service, the browser's
+  // own recognition writes the words as they are said.
+  if (!VOICE_URL && startListening()) return;
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
     notify('Voice notes are not available in this browser.');
     return;
@@ -425,11 +429,11 @@ async function toggleMic() {
     recorder.onstop = () => {
       const type = recorder?.mimeType || 'audio/webm';
       const blob = new Blob(chunks, { type });
-      if (blob.size) {
-        const file = new File([blob], `voice-${Date.now()}.webm`, { type });
-        addAttachment(file);
-      }
       recorder = null;
+      if (!blob.size) return;
+      // The service writes the words; a page without one keeps the note.
+      if (VOICE_URL) transcribe(blob, type);
+      else addAttachment(new File([blob], `voice-${Date.now()}.webm`, { type }));
     };
     recorder.start();
     recording = { started: performance.now() };
@@ -442,7 +446,38 @@ async function toggleMic() {
   }
 }
 
-function stopRecording(send) {
+// The recording goes to the voice service, which the AI Studio model writes
+// into words; they land in the message box in the language that was said, for
+// the question to be sent as it is, not as a recording nothing reads.
+async function transcribe(blob, type) {
+  const before = textEl.value.trim();
+  const language = speechLanguage().slice(0, 2);
+  notify('Writing what was said…');
+  try {
+    const answer = await fetch(
+      `${VOICE_URL}/api/v1/voice?lang=${encodeURIComponent(language)}`,
+      { method: 'POST', headers: { 'content-type': type || 'audio/webm' }, body: blob }
+    );
+    const body = await answer.json().catch(() => ({}));
+    if (!answer.ok) throw new Error(body.error || `the voice service answered ${answer.status}`);
+    const said = String(body.text || '').trim();
+    if (!said) {
+      notify('Nothing was said in that recording.');
+      return;
+    }
+    textEl.value = [before, said].filter(Boolean).join(' ');
+    textEl.style.height = 'auto';
+    textEl.style.height = `${Math.min(140, textEl.scrollHeight)}px`;
+    rememberSpeechLanguage();
+    captionEl.textContent = '';
+    captionEl.classList.remove('is-note');
+    textEl.focus({ preventScroll: true });
+  } catch (error) {
+    notify(String((error && error.message) || error));
+  }
+}
+
+function stopRecording() {
   if (recorder && recorder.state !== 'inactive') recorder.stop();
   if (mic) {
     mic.stream.getTracks().forEach((track) => track.stop());
@@ -453,8 +488,6 @@ function stopRecording(send) {
   micBtn.classList.remove('is-on');
   micBtn.setAttribute('aria-pressed', 'false');
   settleIdle();
-  // The note lands in the attachments a moment later, so it is sent then.
-  if (send) setTimeout(sendMessage, 260);
 }
 
 function readMic() {

@@ -93,11 +93,13 @@ host page that wants to drive the core directly.
 ## Notes and limits
 
 - No server or model is bundled.
-- Voice is written, not just recorded: the browser's own speech recognition
-  (Web Speech API) puts what is said into the message box while it is said, in
-  the language of the device (`window.AIGAMERIA_SPEECH_LANG` names another). A
-  browser without it records a voice note instead, which is attached to the
-  message as it is recorded.
+- Voice is written, not just recorded: the recording goes to the site's own
+  voice service (`Aigameria-Voice`, the AI Studio model), which writes exactly
+  what is said in it, in that language, into the message box — 
+  `window.AIGAMERIA_VOICE_URL` names the service. Where a page names none, the
+  browser's own speech recognition (Web Speech API) writes the words as they are
+  said, and a browser without that records a voice note instead, which is
+  attached to the message as it is recorded.
 - Images and videos must be CORS-enabled to be used as WebGL textures.
 - Video sound starts muted (muted autoplay); the HUD unmutes.
 - WebGL failure falls back to a message; chat and the lightbox keep working.
