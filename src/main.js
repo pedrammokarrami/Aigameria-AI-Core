@@ -504,27 +504,19 @@ function languageOf(text) {
   return 'en-US';
 }
 
-function storedSpeechLanguage() {
-  try {
-    return localStorage.getItem(SPEECH_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
 function rememberSpeechLanguage() {
   if (heardBySpeech) return;
   const said = textEl.value.trim();
   if (!said) return;
-  try {
-    localStorage.setItem(SPEECH_KEY, languageOf(said));
-  } catch {
-    /* the page still works with a language of its own */
-  }
+  typedLanguage = languageOf(said);
 }
 
+// The language this tab was typed in: a value kept in the browser from an
+// earlier English mistake is never read again.
+let typedLanguage = '';
+
 function speechLanguage() {
-  return String(window.AIGAMERIA_SPEECH_LANG || storedSpeechLanguage() || 'fa-IR');
+  return String(window.AIGAMERIA_SPEECH_LANG || typedLanguage || 'fa-IR');
 }
 
 function startListening() {

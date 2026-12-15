@@ -1,14 +1,35 @@
 // The coach's voice: its answer is said aloud, in the voice and the tone of the
 // game's genre, in the answer's own language.
 //
-// The coach's own API reads the words with the keyless voice (audio/mpeg), so
-// that mp3 is played first; a page without it, or a service that is away,
-// falls back to the device's own speechSynthesis with the plan's voice.
+// The coach's own API reads the words with the keyless voice (audio/mpeg), and
+// the phone only lets sound start after a tap: the audio is unlocked on the
+// first touch and played on the same context, so the answer is really heard.
 let current = null;
+let currentAudio = null;
+let audioContext = null;
+
+function unlockAudio() {
+  if (typeof window === 'undefined') return null;
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!Context) return null;
+  try {
+    if (!audioContext) audioContext = new Context();
+    if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
+    return audioContext;
+  } catch {
+    return null;
+  }
+}
+
+if (typeof document !== 'undefined') {
+  for (const type of ['pointerdown', 'touchstart', 'touchend', 'keydown']) {
+    document.addEventListener(type, unlockAudio, { passive: true });
+  }
+}
 
 async function playFromApi(plan) {
   const url = plan.sayUrl;
-  if (!url || typeof fetch !== 'function' || typeof Audio === 'undefined') return false;
+  if (!url || typeof fetch !== 'function') return false;
   try {
     const answer = await fetch(url, {
       method: 'POST',
@@ -21,17 +42,37 @@ async function playFromApi(plan) {
       }),
     });
     if (!answer.ok) return false;
-    const blob = await answer.blob();
-    if (!blob.size || blob.size < 800) return false;
-    const audio = new Audio(URL.createObjectURL(blob));
-    current = audio;
+    const buffer = await answer.arrayBuffer();
+    if (!buffer || buffer.byteLength < 800) return false;
+
+    const context = unlockAudio();
+    if (context) {
+      try {
+        const decoded = await context.decodeAudioData(buffer.slice(0));
+        const source = context.createBufferSource();
+        source.buffer = decoded;
+        source.connect(context.destination);
+        source.onended = () => {
+          if (current === source) current = null;
+        };
+        current = source;
+        source.start();
+        return true;
+      } catch {
+        /* the context could not read it: the element is tried instead */
+      }
+    }
+
+    if (typeof Audio === 'undefined') return false;
+    const audio = new Audio(URL.createObjectURL(new Blob([buffer], { type: 'audio/mpeg' })));
+    currentAudio = audio;
     audio.addEventListener('ended', () => {
       try {
         URL.revokeObjectURL(audio.src);
       } catch {
         /* the object is gone already */
       }
-      if (current === audio) current = null;
+      if (currentAudio === audio) currentAudio = null;
     });
     await audio.play();
     return true;
@@ -69,6 +110,7 @@ function speakWithDevice(plan) {
 export async function speakPlan(plan) {
   if (!plan || !plan.ok || !plan.text) return false;
   stopSpeech();
+  unlockAudio();
   if (await playFromApi(plan)) return true;
   return speakWithDevice(plan);
 }
@@ -76,12 +118,20 @@ export async function speakPlan(plan) {
 export function stopSpeech() {
   if (current) {
     try {
-      current.pause();
-      URL.revokeObjectURL(current.src);
+      current.stop();
     } catch {
       /* it has stopped already */
     }
     current = null;
+  }
+  if (currentAudio) {
+    try {
+      currentAudio.pause();
+      URL.revokeObjectURL(currentAudio.src);
+    } catch {
+      /* it has stopped already */
+    }
+    currentAudio = null;
   }
   if (typeof window !== 'undefined' && window.speechSynthesis) {
     window.speechSynthesis.cancel();
