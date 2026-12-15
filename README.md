@@ -15,8 +15,8 @@ vendored copy.
 
 ```
 src/
-  main.js                 chat, composer, voice notes, lightbox, wiring
-  styles.css              liquid-glass shell, media HUD, lightbox
+  main.js                 conversation, composer, voice notes, lightbox, wiring
+  styles.css              liquid-glass shell, conversation, composer, media HUD
   chat/aigameria-adapter.js   the one place an API is connected
   ai/
     ai-core-scene.js      renderer, camera rig, palette, render loop, perf
@@ -69,6 +69,19 @@ MORPHING_TO_VIDEO, VIDEO_PLAYING, MEDIA_PAUSED, MORPHING_TO_CORE, ERROR`
 
 The state is semantic only; the visual mode (core / preparing / media /
 returning) lives in the morph controller.
+
+## The conversation
+
+The chat is part of the page, not a form under it: the turns grow up from the
+composer (`#thread`), the newest one kept in reach, and an answer is written the
+way a model writes it (headings, lists, code and links), with everything in it
+escaped first. While the model works, three dots beat at the pace of the status
+light inside an answer bubble; what went wrong is a turn of its own.
+
+The composer is one glass pill: attach, the message, a voice note, send. The send
+is greyed until there is something to send, and `Enter` sends. The stack takes 36
+to 46 percent of the height at every size, so the core keeps the room above it;
+on a phone on its side the status pill stands aside for the conversation.
 
 ## Connecting an API
 
