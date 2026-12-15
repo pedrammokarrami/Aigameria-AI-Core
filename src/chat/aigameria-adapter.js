@@ -80,9 +80,10 @@ export class ChatClient {
 
 function normalizeResponse(response) {
   if (!response) return null;
-  if (typeof response === 'string') return { text: response, media: mediaInText(response) };
+  if (typeof response === 'string') return { text: response, media: mediaInText(response), speech: null };
   const text = typeof response.text === 'string' ? response.text : '';
   const raw = response.media ?? mediaInText(text);
+  const speech = response.speech && typeof response.speech === 'object' ? response.speech : null;
   let media = null;
   if (raw && typeof raw.url === 'string') {
     media = {
@@ -92,9 +93,9 @@ function normalizeResponse(response) {
       title: raw.title ?? titleFromUrl(raw.url),
     };
   } else if (!text) {
-    return null;
+    return speech ? { text: '', media: null, speech } : null;
   }
-  return { text, media };
+  return { text, media, speech };
 }
 
 // A link in an answer is shown by the core when it is an image or a video.

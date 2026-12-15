@@ -80,7 +80,7 @@ export function backendAPI(base = backendBase()) {
       }
       const answer = body.markdown || body.answer || body.text || '';
       if (!answer) throw new Error('The backend sent an answer with no text.');
-      return { text: answer, media: mediaOf(body) };
+      return { text: answer, media: mediaOf(body), speech: body.speech ?? null };
     },
   };
 }

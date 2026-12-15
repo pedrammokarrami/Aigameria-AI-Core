@@ -6,6 +6,8 @@ import { AIAnimationState, AIState } from './ai/animation-state.js';
 import { PerformanceManager } from './ai/performance.js';
 import { ChatClient } from './chat/aigameria-adapter.js';
 import { connectBackend } from './chat/aigameria-backend.js';
+import { transcribeVoice } from './chat/voice.js';
+import { speakPlan } from './chat/speech.js';
 import { MediaHud } from './ui/media-hud.js';
 import { LogoCycle } from './ai/logo-cycle.js';
 
@@ -307,6 +309,9 @@ chat.on('thinking', () => {
   showWriting();
 });
 chat.on('response', async (response) => {
+  // The coach says its answer aloud in the voice and the tone of its genre,
+  // in the answer's own language; a page that cannot speak keeps the turn.
+  if (response.speech) speakPlan(response.speech);
   if (response.media) {
     if (response.text) addTurn('assistant', response.text);
     captionEl.textContent = '';
@@ -368,6 +373,7 @@ function sendMessage() {
   const said = [text, ...sent.map((item) => item.name)].filter(Boolean).join('\n');
   textEl.value = '';
   textEl.style.height = '';
+  heardBySpeech = false;
   updateSend();
   addTurn('user', said);
   clearAttachments();
@@ -382,6 +388,7 @@ textEl.addEventListener('keydown', (event) => {
   }
 });
 textEl.addEventListener('input', () => {
+  heardBySpeech = false;
   textEl.style.height = 'auto';
   textEl.style.height = `${Math.min(132, textEl.scrollHeight)}px`;
   updateSend();
@@ -477,6 +484,9 @@ if (VOICE_URL || SpeechClass) {
 // in, or Persian, which is the language the coach answers in. The phone's own
 // language is no help here: a phone that is set to English is used in Persian.
 const SPEECH_KEY = 'aigameria.speech.lang';
+// What the recogniser wrote is never taken as the language this page is used
+// in: a Persian sentence a recogniser heard as English would lock it to English.
+let heardBySpeech = false;
 
 // The language a piece of text is written in, as a recogniser names it.
 function languageOf(text) {
@@ -503,6 +513,7 @@ function storedSpeechLanguage() {
 }
 
 function rememberSpeechLanguage() {
+  if (heardBySpeech) return;
   const said = textEl.value.trim();
   if (!said) return;
   try {
@@ -542,6 +553,7 @@ function startListening() {
     // The words are written while they are said: a half-sentence shows until
     // the whole one replaces it, and what was already typed stays in front.
     const said = `${heard}${interim}`.trim();
+    heardBySpeech = true;
     textEl.value = [before, said].filter(Boolean).join(' ');
     textEl.style.height = 'auto';
     textEl.style.height = `${Math.min(132, textEl.scrollHeight)}px`;
@@ -653,13 +665,7 @@ async function transcribe(blob, type) {
   const language = speechLanguage().slice(0, 2);
   notify('Writing what was said…');
   try {
-    const answer = await fetch(
-      `${VOICE_URL}/api/v1/voice?lang=${encodeURIComponent(language)}`,
-      { method: 'POST', headers: { 'content-type': type || 'audio/webm' }, body: blob }
-    );
-    const body = await answer.json().catch(() => ({}));
-    if (!answer.ok) throw new Error(body.error || `the voice service answered ${answer.status}`);
-    const said = String(body.text || '').trim();
+    const said = await transcribeVoice(blob, type, { base: VOICE_URL, language });
     if (!said) {
       notify('Nothing was said in that recording.');
       return;
