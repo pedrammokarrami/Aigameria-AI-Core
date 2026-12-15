@@ -15,6 +15,7 @@ const stage = document.getElementById('stage');
 const statusText = document.getElementById('statusText');
 const statusEl = document.getElementById('status');
 const captionEl = document.getElementById('caption');
+const threadEl = document.getElementById('thread');
 const textEl = document.getElementById('text');
 const fileEl = document.getElementById('file');
 const attachRow = document.getElementById('attachRow');
@@ -72,7 +73,7 @@ function boot() {
 
     hud = new MediaHud({
       root: document.getElementById('mediaHud'),
-      getUiTop: () => statusEl.getBoundingClientRect().top,
+      getUiTop: () => fitTop() * window.innerHeight,
       onPlayToggle: () => mediaFrame?.togglePlay(),
       onSeek: (fraction) => mediaFrame?.seek(fraction),
       onMute: () => mediaFrame?.toggleMute(),
@@ -114,32 +115,219 @@ function boot() {
   }
 }
 
-// ----------------------------------------------------------------------- chat
+// ------------------------------------------------------------------ the turns
 
 const canShowActivity = () => !mic && (!morph || morph.mode === 'core');
 
+const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+// Nothing in an answer is markup of its own: it is escaped first, and only the
+// marks a model writes, headings, lists, code and links, are made again.
+function escapeHtml(text) {
+  return String(text ?? '').replace(/[&<>"']/g, (character) => ESCAPES[character]);
+}
+
+function inlineHtml(text) {
+  return text
+    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s.,;:!?)])/g, '$1<em>$2</em>')
+    .replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s.,;:!?)])/g, '$1<em>$2</em>')
+    .replace(
+      /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      '<a href="$2" target="_blank" rel="noreferrer noopener">$1</a>'
+    )
+    .replace(
+      /(^|[\s(])(https?:\/\/[^\s<)]+)/g,
+      '$1<a href="$2" target="_blank" rel="noreferrer noopener">$2</a>'
+    );
+}
+
+// A message is written the way a model writes it: paragraphs, headings, lists,
+// quotes, code and links, which is what makes an answer read as an answer.
+function markdownHtml(source) {
+  const escaped = escapeHtml(source).replace(/\r\n?/g, '\n');
+  const fences = [];
+  const fenced = escaped.replace(/```[a-z0-9#+.-]*\n?([\s\S]*?)```/gi, (match, code) => {
+    fences.push(`<pre><code>${code.replace(/\n$/, '')}</code></pre>`);
+    return `\u0000${fences.length - 1}\u0000`;
+  });
+
+  const blocks = [];
+  let paragraph = [];
+  let quote = [];
+  let list = null;
+
+  const endParagraph = () => {
+    if (!paragraph.length) return;
+    blocks.push(`<p>${paragraph.join('<br>')}</p>`);
+    paragraph = [];
+  };
+  const endQuote = () => {
+    if (!quote.length) return;
+    blocks.push(
+      `<blockquote>${quote.map((said) => `<p>${inlineHtml(said)}</p>`).join('')}</blockquote>`
+    );
+    quote = [];
+  };
+  const endList = () => {
+    if (!list) return;
+    const items = list.items.map((item) => `<li>${inlineHtml(item)}</li>`).join('');
+    blocks.push(`<${list.tag}>${items}</${list.tag}>`);
+    list = null;
+  };
+  const endAll = () => {
+    endParagraph();
+    endQuote();
+    endList();
+  };
+
+  for (const raw of fenced.split('\n')) {
+    const line = raw.trim();
+
+    const fence = /^\u0000(\d+)\u0000$/.exec(line);
+    if (fence) {
+      endAll();
+      blocks.push(fences[Number(fence[1])]);
+      continue;
+    }
+    if (!line) {
+      endAll();
+      continue;
+    }
+
+    const heading = /^(#{1,4})\s+(.*)$/.exec(line);
+    if (heading) {
+      endAll();
+      const tag = heading[1].length <= 2 ? 'h3' : 'h4';
+      blocks.push(`<${tag}>${inlineHtml(heading[2])}</${tag}>`);
+      continue;
+    }
+    if (/^([-*_])\1{2,}$/.test(line)) {
+      endAll();
+      blocks.push('<hr>');
+      continue;
+    }
+    if (line.startsWith('>')) {
+      endParagraph();
+      endList();
+      quote.push(line.replace(/^>\s?/, ''));
+      continue;
+    }
+
+    const bullet = /^[-*•]\s+(.*)$/.exec(line);
+    if (bullet) {
+      endParagraph();
+      endQuote();
+      if (!list || list.tag !== 'ul') {
+        endList();
+        list = { tag: 'ul', items: [] };
+      }
+      list.items.push(bullet[1]);
+      continue;
+    }
+    const numbered = /^\d{1,2}[.)]\s+(.*)$/.exec(line);
+    if (numbered) {
+      endParagraph();
+      endQuote();
+      if (!list || list.tag !== 'ol') {
+        endList();
+        list = { tag: 'ol', items: [] };
+      }
+      list.items.push(numbered[1]);
+      continue;
+    }
+
+    endQuote();
+    endList();
+    paragraph.push(inlineHtml(line));
+  }
+
+  endAll();
+  return blocks.join('');
+}
+
+let writingEl = null;
+
+function nearEnd() {
+  return threadEl.scrollHeight - threadEl.scrollTop - threadEl.clientHeight < 90;
+}
+
+function scrollToEnd(force = false) {
+  if (!force && !nearEnd()) return;
+  threadEl.scrollTop = threadEl.scrollHeight;
+}
+
+// A turn is added at the end of the conversation, which stays where the reader
+// left it: the newest one is kept in reach unless they scrolled up to read.
+function addTurn(role, text, { note = false } = {}) {
+  hideWriting();
+
+  const turn = document.createElement('div');
+  turn.className = `turn ${role}${note ? ' is-note' : ''}`;
+
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble';
+  // An answer carries the marks a model writes; what the reader wrote is text.
+  if (role === 'assistant') bubble.innerHTML = markdownHtml(text);
+  else bubble.textContent = text;
+  turn.appendChild(bubble);
+
+  const kept = nearEnd();
+  threadEl.appendChild(turn);
+  scrollToEnd(kept || threadEl.childElementCount === 1);
+  return turn;
+}
+
+function showWriting() {
+  if (!writingEl) {
+    writingEl = document.createElement('div');
+    writingEl.className = 'turn assistant is-writing';
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    for (let i = 0; i < 3; i++) {
+      const dot = document.createElement('span');
+      dot.className = 'dot';
+      bubble.appendChild(dot);
+    }
+    writingEl.appendChild(bubble);
+  }
+  threadEl.appendChild(writingEl);
+  scrollToEnd(true);
+}
+
+function hideWriting() {
+  writingEl?.remove();
+}
+
+// ----------------------------------------------------------------------- chat
+
 chat.on('thinking', () => {
   if (canShowActivity()) state.set(AIState.THINKING);
+  showWriting();
 });
 chat.on('response', async (response) => {
   if (response.media) {
-    captionEl.textContent = response.text || '';
-    captionEl.classList.toggle('is-note', false);
+    if (response.text) addTurn('assistant', response.text);
+    captionEl.textContent = '';
+    captionEl.classList.remove('is-note');
     if (morph) await morph.presentMedia(response.media);
     else openLightbox(response.media);
     return;
   }
   if (response.text) {
-    captionEl.classList.remove('is-note');
-    captionEl.textContent = response.text;
+    addTurn('assistant', response.text);
     state.set(AIState.TEXT_RESPONSE);
   } else {
     settleIdle();
   }
 });
 chat.on('error', (message) => {
+  hideWriting();
+  // What went wrong is part of the conversation while the core is shown; the
+  // state carries it there, so it is written into the turns once.
   if (morph && morph.mode === 'core') state.set(AIState.ERROR, { message });
-  notify(message);
+  else addTurn('assistant', message, { note: true });
 });
 
 function settleIdle() {
@@ -159,6 +347,11 @@ function settleIdle() {
   state.set(AIState.IDLE);
 }
 
+// What is typed is sent, and the button says whether there is anything to send.
+function updateSend() {
+  sendBtn.disabled = !textEl.value.trim() && attachments.length === 0;
+}
+
 function sendMessage() {
   const text = textEl.value.trim();
   if (!text && !attachments.length) return;
@@ -171,9 +364,12 @@ function sendMessage() {
   const media = attachments.find((a) => a.kind === 'image' || a.kind === 'video');
   if (media && morph && morph.mode === 'core') morph.presentMedia(media);
 
+  const sent = attachments;
+  const said = [text, ...sent.map((item) => item.name)].filter(Boolean).join('\n');
   textEl.value = '';
   textEl.style.height = '';
-  const sent = attachments;
+  updateSend();
+  addTurn('user', said);
   clearAttachments();
   chat.send({ text, attachments: sent });
 }
@@ -187,7 +383,8 @@ textEl.addEventListener('keydown', (event) => {
 });
 textEl.addEventListener('input', () => {
   textEl.style.height = 'auto';
-  textEl.style.height = `${Math.min(140, textEl.scrollHeight)}px`;
+  textEl.style.height = `${Math.min(132, textEl.scrollHeight)}px`;
+  updateSend();
   // A message that is written in another language is heard in that one too.
   if (recognition) return;
   if (textEl.value.trim().length >= 2) rememberSpeechLanguage();
@@ -255,6 +452,7 @@ function renderAttachments() {
     chip.appendChild(remove);
     attachRow.appendChild(chip);
   });
+  updateSend();
 }
 
 // ------------------------------------------------------------------ microphone
@@ -346,7 +544,8 @@ function startListening() {
     const said = `${heard}${interim}`.trim();
     textEl.value = [before, said].filter(Boolean).join(' ');
     textEl.style.height = 'auto';
-    textEl.style.height = `${Math.min(140, textEl.scrollHeight)}px`;
+    textEl.style.height = `${Math.min(132, textEl.scrollHeight)}px`;
+    updateSend();
   };
   instance.onerror = (event) => {
     if (event.error === 'aborted' || event.error === 'no-speech') return;
@@ -467,7 +666,8 @@ async function transcribe(blob, type) {
     }
     textEl.value = [before, said].filter(Boolean).join(' ');
     textEl.style.height = 'auto';
-    textEl.style.height = `${Math.min(140, textEl.scrollHeight)}px`;
+    textEl.style.height = `${Math.min(132, textEl.scrollHeight)}px`;
+    updateSend();
     rememberSpeechLanguage();
     captionEl.textContent = '';
     captionEl.classList.remove('is-note');
@@ -508,12 +708,19 @@ micBtn.addEventListener('click', toggleMic);
 
 // -------------------------------------------------------------------- lightbox
 
-// The fraction of the screen above the status pill: the room the core may
-// use, so it is centred above the chat instead of under it.
+// The fraction of the screen above the chat: the room the core may use, so it
+// is centred above what was said instead of under it. The topmost part of the
+// chat that shows is where the room ends, whether that is the status pill or
+// the conversation itself, which stands in the pill's place on a phone on its
+// side.
 function fitTop() {
   const height = window.innerHeight || 1;
-  const top = statusEl ? statusEl.getBoundingClientRect().top : height * 0.62;
-  return top > 0 ? top / height : 0.62;
+  const tops = [statusEl, threadEl]
+    .filter((element) => element && element.getClientRects().length)
+    .map((element) => element.getBoundingClientRect().top)
+    .filter((top) => top > 0);
+  if (!tops.length) return 0.62;
+  return Math.min(...tops) / height;
 }
 
 function openLightbox(asset) {
@@ -599,7 +806,11 @@ state.subscribe((event) => {
   if (logoCycle?.isOn) return;
   statusText.textContent = state.label;
   document.body.dataset.state = event.state;
-  if (event.state === AIState.ERROR && event.detail?.message) notify(event.detail.message);
+  // What went wrong belongs to the conversation, so it is written into it
+  // rather than laid over the top of it.
+  if (event.state === AIState.ERROR && event.detail?.message) {
+    addTurn('assistant', event.detail.message, { note: true });
+  }
 });
 
 document.body.dataset.state = state.current;
@@ -609,9 +820,15 @@ statusText.textContent = state.label;
 // into the core, without knowing anything about Three.js.
 window.Aigameria = {
   state,
-  submit: (text) => chat.send({ text, attachments: [] }),
+  submit: (text) => {
+    const said = String(text ?? '').trim();
+    if (!said) return;
+    addTurn('user', said);
+    chat.send({ text: said, attachments: [] });
+  },
   presentMedia: (media) => morph?.presentMedia(media) ?? Promise.resolve(false),
   dismissMedia: () => morph?.dismiss(),
 };
 
+updateSend();
 boot();

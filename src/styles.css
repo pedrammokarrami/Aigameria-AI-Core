@@ -971,3 +971,444 @@ textarea::placeholder {
 .chip-x:hover {
   color: var(--ink);
 }
+
+
+
+/* --------------------------------------------------------------- the chat */
+/* The conversation belongs to the page, not under it: the turns grow up from
+   the message field, the newest one kept in reach, and every surface is the
+   same glass as the shell. The room the core may use ends where the chat
+   begins, so the core is never covered by what was said. */
+
+#ui {
+  gap: 10px;
+  padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
+}
+
+.thread {
+  width: 100%;
+  max-width: 620px;
+  max-height: min(46vh, 420px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 6px 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+  /* The oldest turn fades away instead of being cut by an edge. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 26px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 26px, #000 100%);
+}
+
+.thread::-webkit-scrollbar {
+  display: none;
+}
+
+.thread:empty {
+  display: none;
+}
+
+.turn {
+  display: flex;
+  width: 100%;
+  animation: turn-in 0.3s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+.turn.user {
+  justify-content: flex-end;
+}
+
+.turn.assistant {
+  justify-content: flex-start;
+}
+
+@keyframes turn-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.bubble {
+  max-width: min(88%, 560px);
+  padding: 11px 15px;
+  border-radius: 19px;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(10, 26, 40, 0.74), rgba(4, 13, 22, 0.68));
+  box-shadow:
+    0 14px 34px rgba(0, 4, 10, 0.38),
+    inset 0 1px 0 rgba(190, 240, 255, 0.07);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.turn.assistant .bubble {
+  border-bottom-left-radius: 7px;
+}
+
+.turn.user .bubble {
+  border-bottom-right-radius: 7px;
+  border-color: rgba(190, 245, 255, 0.44);
+  background: linear-gradient(
+    150deg,
+    rgba(176, 244, 255, 0.96) 0%,
+    rgba(94, 222, 255, 0.92) 46%,
+    rgba(46, 158, 219, 0.94) 100%
+  );
+  box-shadow:
+    0 14px 32px rgba(40, 150, 220, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  color: #04121c;
+  white-space: pre-wrap;
+}
+
+.turn.is-note .bubble {
+  border-color: rgba(255, 156, 126, 0.28);
+  background: linear-gradient(180deg, rgba(46, 20, 16, 0.6), rgba(24, 11, 9, 0.56));
+  color: #ffcbbb;
+}
+
+.bubble > :first-child {
+  margin-top: 0;
+}
+
+.bubble > :last-child {
+  margin-bottom: 0;
+}
+
+.bubble p {
+  margin: 0;
+}
+
+.bubble p + p {
+  margin-top: 8px;
+}
+
+.bubble h3,
+.bubble h4 {
+  margin: 10px 0 4px;
+  font-size: 15.5px;
+  font-weight: 650;
+  letter-spacing: 0.005em;
+}
+
+.bubble ul,
+.bubble ol {
+  margin: 6px 0 0;
+  padding-left: 19px;
+}
+
+.bubble li {
+  margin: 3px 0;
+}
+
+.bubble li::marker {
+  color: rgba(150, 225, 255, 0.55);
+}
+
+.bubble code {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  font-size: 0.87em;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(140, 220, 255, 0.14);
+}
+
+.bubble pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(1, 7, 13, 0.62);
+  overflow-x: auto;
+}
+
+.bubble pre code {
+  padding: 0;
+  background: transparent;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.bubble a {
+  color: #8fe8ff;
+  text-decoration: none;
+  border-bottom: 1px solid rgba(150, 228, 255, 0.32);
+}
+
+.bubble blockquote {
+  margin: 8px 0 0;
+  padding-left: 11px;
+  border-left: 2px solid rgba(150, 225, 255, 0.3);
+  color: var(--muted);
+}
+
+.bubble hr {
+  margin: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+/* What the reader wrote is dark on light glass. */
+.turn.user .bubble a {
+  color: #063a52;
+  border-bottom-color: rgba(6, 58, 82, 0.45);
+}
+
+.turn.user .bubble code {
+  background: rgba(4, 32, 48, 0.16);
+}
+
+.turn.user .bubble li::marker {
+  color: rgba(4, 40, 58, 0.6);
+}
+
+/* The core is thinking: three dots at the beat of the status light. */
+.turn.is-writing .bubble {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 14px 16px;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(186, 238, 255, 0.8);
+  animation: dot-beat 1.3s ease-in-out infinite;
+}
+
+.dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes dot-beat {
+  0%, 62%, 100% {
+    opacity: 0.28;
+    transform: translateY(0) scale(0.9);
+  }
+  10% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.1);
+  }
+  26% {
+    opacity: 0.72;
+    transform: translateY(0) scale(0.98);
+  }
+}
+
+/* --------------------------------------------------------------- composer */
+/* One pill: attach, the message, a voice note, send. The field has no frame
+   of its own, so what is written is the only thing that shows. */
+
+.controls {
+  padding: 6px;
+  border-radius: 24px;
+}
+
+.composer {
+  align-items: flex-end;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid rgba(150, 220, 255, 0.12);
+  background: rgba(2, 10, 18, 0.42);
+  box-shadow: inset 0 1px 0 rgba(190, 240, 255, 0.06);
+}
+
+#text {
+  min-height: 38px;
+  max-height: 132px;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  box-shadow: none;
+}
+
+#text:focus {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.icon-btn {
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 18px;
+}
+
+.icon-btn:hover,
+.icon-btn:focus-visible {
+  color: var(--ink);
+  background: rgba(140, 220, 255, 0.1);
+}
+
+.send {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  min-width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(190, 245, 255, 0.52);
+  background: linear-gradient(140deg, #bbf5ff 0%, #58dcff 46%, #2f9fdc 100%);
+  box-shadow:
+    0 8px 22px rgba(60, 190, 255, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  color: #04121c;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.send:not(:disabled):hover {
+  box-shadow:
+    0 10px 26px rgba(60, 190, 255, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.send:not(:disabled):active {
+  transform: scale(0.94);
+}
+
+.send:disabled {
+  border-color: rgba(150, 220, 255, 0.12);
+  background: rgba(140, 210, 255, 0.08);
+  box-shadow: none;
+  color: rgba(196, 228, 246, 0.32);
+  cursor: default;
+}
+
+/* ------------------------------------------------------------- responsive */
+/* Every width the page is used at: a phone held upright, a phone on its side,
+   a tablet, and a computer. The chat takes the room it can, never the core. */
+
+@media (max-width: 560px) {
+  #ui {
+    gap: 8px;
+    padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
+  }
+
+  .thread {
+    max-height: 42vh;
+  }
+
+  .bubble {
+    max-width: 92%;
+    font-size: 14.5px;
+  }
+
+  .controls {
+    padding: 8px;
+    border-radius: 22px;
+  }
+
+  .composer {
+    padding: 3px;
+  }
+}
+
+@media (max-height: 620px) {
+  .thread {
+    max-height: 34vh;
+  }
+
+  .bubble {
+    padding: 10px 13px;
+    font-size: 14px;
+  }
+
+  #text {
+    max-height: 96px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  #ui {
+    gap: 6px;
+    padding: 6px calc(12px + env(safe-area-inset-right))
+      calc(6px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  }
+
+  /* On a phone on its side the core says what it is doing by itself, so the
+     status pill stands aside for the conversation. */
+  .status {
+    display: none;
+  }
+
+  /* On a phone on its side the room is wide, so the conversation is the
+     width of the screen and the stage keeps the height it has. */
+  .thread,
+  .controls {
+    max-width: 100%;
+  }
+
+  .thread {
+    max-height: 36vh;
+  }
+
+  .bubble {
+    max-width: min(76%, 520px);
+    padding: 9px 13px;
+    font-size: 14px;
+  }
+
+  .controls {
+    padding: 4px;
+  }
+
+  #text {
+    min-height: 34px;
+    max-height: 82px;
+    padding: 6px 6px;
+  }
+
+  .send,
+  .icon-btn {
+    width: 34px;
+    min-width: 34px;
+    height: 34px;
+  }
+}
+
+@media (min-width: 900px) and (min-height: 760px) {
+  .thread {
+    max-height: min(52vh, 520px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn {
+    animation: none;
+  }
+
+  .dot {
+    animation: none;
+    opacity: 0.5;
+  }
+
+  .thread {
+    scroll-behavior: auto;
+  }
+}
