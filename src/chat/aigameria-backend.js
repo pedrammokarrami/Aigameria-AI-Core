@@ -80,6 +80,11 @@ export function backendAPI(base = backendBase()) {
       }
       const answer = body.markdown || body.answer || body.text || '';
       if (!answer) throw new Error('The backend sent an answer with no text.');
+      // The coach's own voice reads the same plan back as audio/mpeg, so the
+      // page plays its real voice and not only the device's.
+      if (body.speech && typeof body.speech === 'object') {
+        body.speech.sayUrl = ASK_PATH.replace(/\/ask$/, '/say');
+      }
       return { text: answer, media: mediaOf(body), speech: body.speech ?? null };
     },
   };

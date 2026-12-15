@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#030a12">
+  <title>Aigameria · the sign in card, as the hub serves it</title>
+  <style>
+    body{margin:0;min-height:100vh;background:#0b0b0b;color:#f7f7f7;font:400 15px/1.5 system-ui,sans-serif}
+    header{display:flex;gap:18px;align-items:center;padding:16px 18px;border-bottom:3px solid #ffd400;font:700 12px/1 ui-monospace,monospace;letter-spacing:.16em}
+    header a{color:#ffd400;text-decoration:none}
+    header span{margin-left:auto;color:#7d8798;letter-spacing:.1em}
+    /* The hub's bottom bar: the right-hand button is the one the card renames. */
+    nav{display:flex;gap:8px;padding:12px 18px;border-top:3px solid #ffd400;position:fixed;left:0;right:0;bottom:0;background:#0b0b0b;font:700 12px/1 ui-monospace,monospace;letter-spacing:.16em}
+    nav a{flex:1;text-align:center;padding:10px 0;color:#ffd400;text-decoration:none;border:2px solid #333;border-radius:8px}
+  </style>
+</head>
+<body>
+  <header><span>PREVIEW</span></header>
+  <nav><a href="/social/">SOCIAL</a><a href="/arena/">ARENA</a><a href="/">AIGAMERIA</a></nav>
+  <!-- The hub loads the same file from its own /js/account.js; this page takes it
+       from the repository, so the card can be looked at before the site is updated. -->
+  <script src="https://cdn.jsdelivr.net/gh/pedrammokarrami/code-studio@d71b484/site/account/account.js"></script>
+  <script>
+    // The hub opens the card from its sign in button; this page opens it the same way.
+    window.addEventListener('load', function () {
+      var chip = document.getElementById('ag-chip');
+      if (chip) setTimeout(function () { chip.click(); }, 250);
+    });
+  </script>
+</body>
+</html>
